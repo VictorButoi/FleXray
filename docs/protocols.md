@@ -156,6 +156,48 @@ path-configured spec is not applied (packaged specs apply it through their
 registered layouts). Channel-mask packages (`label_names`) map by name and do
 not take a `dataset_spec`.
 
+## Defining a Custom Protocol
+
+To segment structures outside `all_structures_flexray_v4`, write a new protocol
+instead of editing the bundled one, which would break compatibility with the
+released model. A protocol is a YAML file named after its `protocol_name` in a
+`protocols/` directory under a config root of your own:
+
+```yaml
+# my_configs/protocols/my_protocol_v1.yml
+protocol_name: my_protocol_v1
+labels:
+  - background
+  - skull
+  # ... the remaining all_structures_flexray_v4 labels, in order ...
+  - implant
+```
+
+Point the training config at it with `protocol.config_root`, and key the dataset
+spec's aliases and drops by the new protocol name. In the `CustomHips` example,
+`implant` now maps by name instead of being dropped:
+
+```yaml
+protocol:
+  name: my_protocol_v1
+  config_root: /abs/my_configs
+```
+
+```yaml
+protocol_label_aliases:
+  my_protocol_v1:
+    hip_left: hips
+    hip_right: hips
+```
+
+The config root needs only `protocols/`. Without a matching `models/` entry the
+model predicts every protocol label, and `model.out_channels` follows the
+protocol length. Data, losses, and augmentations resolve as before.
+`fxr-protocol` reads packaged protocols only, so check a custom protocol's
+mapping with `fxr-train --dry-run`. To start from the released weights, add
+`--init-from VictorButoi/flexray --replace-head` (see
+[training.md](training.md#fine-tune-to-a-new-label-protocol)).
+
 ## `fxr-protocol`
 
 ```bash

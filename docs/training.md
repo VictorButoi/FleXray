@@ -222,7 +222,8 @@ starts with fresh optimizer, scheduler, scaler, epoch, and random state.
 ### Fine-tune to a new label protocol
 
 To adapt the released FleXray model to your own protocol (a different set or order of
-output channels), keep its backbone and replace the output head with
+output channels; see [Defining a Custom Protocol](protocols.md#defining-a-custom-protocol)),
+keep its backbone and replace the output head with
 `--replace-head`. The source's ordered labels are then not required to match;
 only the backbone architecture is checked. `--freeze-backbone` additionally
 trains only the new head:
