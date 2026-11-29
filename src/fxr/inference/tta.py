@@ -102,6 +102,7 @@ def _predict_with_tta(
     mode: ProbabilityMode | str,
     tta_samples: int,
     normalizer: Callable[[Tensor], Tensor] | None,
+    augment_images: Tensor | None = None,
     seed: int | None = None,
 ) -> tuple[Tensor, Tensor]:
     """Run TTA with an optional bundle-specific augmented-view normalizer.
@@ -114,6 +115,9 @@ def _predict_with_tta(
         normalizer: Optional callable applied to every augmented batch after
             the intensity chain and before model execution. The plain pass is
             already normalized and is left untouched.
+        augment_images: Optional pre-normalization ``BxCxHxW`` batch used as
+            the source for ``tta_v3`` augmentation views. Defaults to
+            ``images`` when ``None``.
         seed: Optional seed for the augmentation draws.
 
     Returns:
@@ -134,12 +138,13 @@ def _predict_with_tta(
             member_logits, mode=mode
         )
 
+    source_images = images if augment_images is None else augment_images
     with torch.random.fork_rng(devices=[], enabled=seed is not None):
         if seed is not None:
             # Augmentation draws only from CPU; do not reseed accelerator RNGs.
             torch.random.default_generator.manual_seed(seed)
         for _ in range(resolved_samples - 1):
-            augmented, flip_mask = _augment_batch(images)
+            augmented, flip_mask = _augment_batch(source_images)
             if normalizer is not None:
                 augmented = normalizer(augmented)
             for member_fn in forward_fns:

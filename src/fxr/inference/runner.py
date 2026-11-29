@@ -137,7 +137,38 @@ class InferenceRunner:
                 on different devices.
         """
 
+        return self._predict_prepared(
+            images,
+            tta_samples=tta_samples,
+            seed=seed,
+        )
+
+    def _predict_prepared(
+        self,
+        images: Tensor,
+        *,
+        augment_images: Tensor | None = None,
+        tta_samples: int = 1,
+        seed: int | None = None,
+    ) -> InferenceBatchResult:
+        """Run the model(s) on prepared tensors with an optional TTA source batch.
+
+        Args:
+            images: Normalized ``BxCxHxW`` tensor used for the plain pass.
+            augment_images: Optional pre-normalization ``BxCxHxW`` tensor used as
+                the source for augmented TTA views before ``_tta_normalizer``.
+            tta_samples: Total number of test-time-augmentation forward passes
+                per member.
+            seed: Optional seed for the test-time-augmentation draws.
+
+        Returns:
+            ``InferenceBatchResult`` containing logits and probabilities on the
+            model device.
+        """
+
         _require_batched_tensor(images, name="images")
+        if augment_images is not None:
+            _require_batched_tensor(augment_images, name="augment_images")
         device = _infer_shared_device(self.models)
         forward_fns = [functools.partial(self._member_forward, model) for model in self.models]
 
@@ -152,6 +183,9 @@ class InferenceRunner:
                     mode=self.probability_mode,
                     tta_samples=tta_samples,
                     normalizer=self._tta_normalizer,
+                    augment_images=(
+                        None if augment_images is None else augment_images.to(device)
+                    ),
                     seed=seed,
                 )
                 return InferenceBatchResult(
