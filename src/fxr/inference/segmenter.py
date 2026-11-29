@@ -269,8 +269,22 @@ class FleXraySegmenter:
 
         _validate_threshold(threshold)
         channel = self._label_channel(label) if label is not None else None
-        images = self.preprocess(image)
-        result = self._runner.predict(images, tta_samples=tta_samples, seed=seed)
+        if tta_samples > 1:
+            raw_images = self.preprocessing._prepare_unnormalized(image).to(
+                self.device
+            )
+            images = self.preprocessing._normalize_tensor(raw_images)
+            result = self._runner._predict_prepared(
+                images,
+                augment_images=raw_images,
+                tta_samples=tta_samples,
+                seed=seed,
+            )
+        else:
+            images = self.preprocess(image)
+            result = self._runner.predict(
+                images, tta_samples=tta_samples, seed=seed
+            )
         logits = result.logits
         probabilities = result.probabilities
         if channel is not None:

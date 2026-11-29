@@ -4,7 +4,7 @@ import pytest
 import torch
 
 import fxr.inference.tta as tta
-from fxr.inference import InferenceRunner, predict_with_tta
+from fxr.inference import FleXraySegmenter, ImagePreprocessing, InferenceRunner, predict_with_tta
 from fxr.inference.cli import _build_parser
 
 
@@ -277,3 +277,60 @@ def test_cli_parser_accepts_tta_samples() -> None:
     base_args = ["--input", "image.png", "--output-dir", "out"]
     assert parser.parse_args(base_args).tta_samples == 1
     assert parser.parse_args([*base_args, "--tta-samples", "8"]).tta_samples == 8
+
+
+def test_segmenter_tta_standardize_produces_finite_predictions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TTA must augment [0, 1] inputs before standardize normalization, avoiding NaN gamma outputs."""
+
+    _disable_intensity_ops(monkeypatch)
+    monkeypatch.setattr(tta, "_FLIP_PROB", 0.0)
+    monkeypatch.setattr(tta, "_GAMMA_PROB", 1.0)
+
+    image = torch.linspace(0.0, 1.0, 16 * 16).reshape(16, 16)
+    segmenter = FleXraySegmenter(
+        _IdentityModel(),
+        label_names=("bone",),
+        preprocessing=ImagePreprocessing(
+            image_size=(16, 16), normalization_scheme="standardize"
+        ),
+    )
+
+    result = segmenter.predict(image, tta_samples=4, seed=0)
+
+    assert torch.isfinite(result.logits).all()
+    assert torch.isfinite(result.probabilities).all()
+
+
+def test_segmenter_tta_does_not_double_normalize_scalar_mean_std(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Augmented TTA views must apply scalar mean/std normalization once, not twice."""
+
+    _disable_intensity_ops(monkeypatch)
+    monkeypatch.setattr(tta, "_FLIP_PROB", 0.0)
+
+    seen: list[torch.Tensor] = []
+
+    class _RecordingModel(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.scale = torch.nn.Parameter(torch.tensor(1.0))
+
+        def forward(self, batch: torch.Tensor) -> torch.Tensor:
+            seen.append(batch.clone())
+            return batch * self.scale
+
+    image = torch.linspace(0.0, 1.0, 8 * 8).reshape(8, 8)
+    segmenter = FleXraySegmenter(
+        _RecordingModel(),
+        label_names=("bone",),
+        preprocessing=ImagePreprocessing(image_size=(8, 8), mean=0.5, std=0.25),
+    )
+
+    segmenter.predict(image, tta_samples=3, seed=0)
+
+    assert len(seen) == 3
+    assert torch.allclose(seen[1], seen[0], atol=1e-6)
+    assert torch.allclose(seen[2], seen[0], atol=1e-6)

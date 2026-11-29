@@ -218,6 +218,25 @@ class ImagePreprocessing:
             ValueError: If tensor or array shape cannot be interpreted.
         """
 
+        return self._normalize_tensor(self._prepare_unnormalized(image))
+
+    def _prepare_unnormalized(
+        self, image: str | Path | Image.Image | np.ndarray | Tensor
+    ) -> Tensor:
+        """Convert one image-like input to a resized tensor before normalization.
+
+        Args:
+            image: Image path, Pillow image, NumPy array, or tensor.
+
+        Returns:
+            Float tensor shaped ``Bx1xHxW`` at ``image_size`` prior to
+            per-sample or scalar normalization.
+
+        Raises:
+            TypeError: If the image type is unsupported.
+            ValueError: If tensor or array shape cannot be interpreted.
+        """
+
         if isinstance(image, (str, Path)):
             image = _load_image_file(image)
         if isinstance(image, Image.Image):
@@ -239,7 +258,7 @@ class ImagePreprocessing:
             image: Pillow image to convert, scale, pad, and resize.
 
         Returns:
-            Normalized tensor shaped ``1x1xHxW``.
+            Unnormalized tensor shaped ``1x1xHxW``.
         """
 
         image = ImageOps.exif_transpose(image)
@@ -269,7 +288,7 @@ class ImagePreprocessing:
             array: Grayscale or channel-last image array.
 
         Returns:
-            Normalized tensor shaped ``1x1xHxW``.
+            Unnormalized tensor shaped ``1x1xHxW``.
         """
 
         np_array = np.asarray(array)
@@ -317,7 +336,7 @@ class ImagePreprocessing:
             source_dtype: Original pixel dtype used for integer range scaling.
 
         Returns:
-            Normalized tensor shaped ``1x1xHxW``.
+            Unnormalized tensor shaped ``1x1xHxW``.
         """
 
         if array.size == 0:
@@ -336,17 +355,16 @@ class ImagePreprocessing:
             (width, height), resample=Image.Resampling.BILINEAR
         )
         resized_array = np.array(resized, dtype=np.float32, copy=True)
-        tensor = torch.from_numpy(resized_array).unsqueeze(0).unsqueeze(0)
-        return self._normalize_tensor(tensor)
+        return torch.from_numpy(resized_array).unsqueeze(0).unsqueeze(0)
 
     def _prepare_tensor(self, image: Tensor) -> Tensor:
-        """Scale, pad, resize, and normalize an already-loaded tensor or batch.
+        """Scale, pad, and resize an already-loaded tensor or batch.
 
         Args:
             image: Image or batch tensor in one of the accepted layouts.
 
         Returns:
-            Float tensor shaped ``Bx1xHxW`` after configured normalization.
+            Unnormalized float tensor shaped ``Bx1xHxW`` at ``image_size``.
 
         Raises:
             ValueError: If the tensor layout cannot be interpreted, including a
@@ -398,7 +416,7 @@ class ImagePreprocessing:
                 align_corners=False,
                 antialias=True,
             )
-        return self._normalize_tensor(tensor)
+        return tensor.contiguous()
 
     def _normalize_tensor(self, tensor: Tensor) -> Tensor:
         """Apply configured per-sample or legacy scalar normalization.
