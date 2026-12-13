@@ -257,6 +257,9 @@ the caller's CPU and CUDA random states; it does not reseed accelerator generato
 TTA expects prepared inputs in `[0, 1]` with 1 or 3 channels. Use a single
 plain pass for custom preprocessing metadata that moves values outside this
 range.
+`FleXraySegmenter.predict` and `flexify` reject TTA for bundles that use
+`standardize` or legacy scalar mean/std normalization. Use `tta_samples=1`
+or `--tta-samples 1` for a single plain pass.
 
 With an ensemble, every pass (the plain view and each augmented view) is drawn
 once and run through every member, so `M` members with `tta_samples=N` cost

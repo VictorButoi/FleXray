@@ -264,27 +264,23 @@ class FleXraySegmenter:
 
         Raises:
             ValueError: If threshold is outside ``[0, 1]``, ``tta_samples`` is
-                negative, or ``label`` is unknown or unavailable.
+                negative or incompatible with preprocessing, or ``label`` is
+                unknown or unavailable.
         """
 
         _validate_threshold(threshold)
         channel = self._label_channel(label) if label is not None else None
-        if tta_samples > 1:
-            raw_images = self.preprocessing._prepare_unnormalized(image).to(
-                self.device
+        if tta_samples > 1 and (
+            self.preprocessing.normalization_scheme == "standardize"
+            or self.preprocessing.mean is not None
+            or self.preprocessing.std is not None
+        ):
+            raise ValueError(
+                "tta_samples > 1 is incompatible with standardize or scalar "
+                "mean/std preprocessing. Set tta_samples=1 for a plain pass."
             )
-            images = self.preprocessing._normalize_tensor(raw_images)
-            result = self._runner._predict_prepared(
-                images,
-                augment_images=raw_images,
-                tta_samples=tta_samples,
-                seed=seed,
-            )
-        else:
-            images = self.preprocess(image)
-            result = self._runner.predict(
-                images, tta_samples=tta_samples, seed=seed
-            )
+        images = self.preprocess(image)
+        result = self._runner.predict(images, tta_samples=tta_samples, seed=seed)
         logits = result.logits
         probabilities = result.probabilities
         if channel is not None:

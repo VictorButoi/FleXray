@@ -279,58 +279,61 @@ def test_cli_parser_accepts_tta_samples() -> None:
     assert parser.parse_args([*base_args, "--tta-samples", "8"]).tta_samples == 8
 
 
-def test_segmenter_tta_standardize_produces_finite_predictions(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "preprocessing",
+    [
+        ImagePreprocessing(image_size=(8, 8), normalization_scheme="standardize"),
+        ImagePreprocessing(image_size=(8, 8), mean=0.5),
+        ImagePreprocessing(image_size=(8, 8), std=0.25),
+    ],
+    ids=["standardize", "scalar-mean", "scalar-std"],
+)
+def test_segmenter_rejects_tta_for_unsupported_normalization(
+    preprocessing: ImagePreprocessing,
 ) -> None:
-    """TTA must augment [0, 1] inputs before standardize normalization, avoiding NaN gamma outputs."""
+    """Single-pass prediction still supports these normalization settings."""
+
+    image = torch.linspace(0.0, 1.0, 64).reshape(8, 8)
+    segmenter = FleXraySegmenter(
+        _IdentityModel(), label_names=("bone",), preprocessing=preprocessing
+    )
+
+    with pytest.raises(ValueError, match=r"tta_samples > 1.*standardize.*mean/std"):
+        segmenter.predict(image, tta_samples=2)
+
+    plain = segmenter.predict(image, tta_samples=1)
+    torch.testing.assert_close(plain.logits, segmenter.preprocess(image))
+
+
+@pytest.mark.parametrize("scale", ["zero_one", "none"])
+def test_segmenter_tta_augments_normalized_images(
+    monkeypatch: pytest.MonkeyPatch, scale: str
+) -> None:
+    """Contrast sees the percentile-normalized image for both pixel scaling modes."""
 
     _disable_intensity_ops(monkeypatch)
     monkeypatch.setattr(tta, "_FLIP_PROB", 0.0)
-    monkeypatch.setattr(tta, "_GAMMA_PROB", 1.0)
+    monkeypatch.setattr(tta, "_CONTRAST_PROB", 1.0)
+    monkeypatch.setattr(tta, "_CONTRAST_RANGE", (1.3, 1.3))
 
-    image = torch.linspace(0.0, 1.0, 16 * 16).reshape(16, 16)
+    image = torch.linspace(0.2, 0.4, 64).reshape(8, 8)
+    if scale == "none":
+        image = image * 10000.0
     segmenter = FleXraySegmenter(
         _IdentityModel(),
         label_names=("bone",),
         preprocessing=ImagePreprocessing(
-            image_size=(16, 16), normalization_scheme="standardize"
+            image_size=(8, 8),
+            scale=scale,
+            normalization_scheme="percentile_minmax",
+            percentiles=(0.0, 100.0),
         ),
     )
 
-    result = segmenter.predict(image, tta_samples=4, seed=0)
+    normalized = segmenter.preprocess(image)
+    contrasted = (normalized * 1.3).clamp(0.0, 1.0)
+    expected = (normalized.sigmoid() + contrasted.sigmoid()) / 2.0
 
-    assert torch.isfinite(result.logits).all()
-    assert torch.isfinite(result.probabilities).all()
+    result = segmenter.predict(image, tta_samples=2, seed=0)
 
-
-def test_segmenter_tta_does_not_double_normalize_scalar_mean_std(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Augmented TTA views must apply scalar mean/std normalization once, not twice."""
-
-    _disable_intensity_ops(monkeypatch)
-    monkeypatch.setattr(tta, "_FLIP_PROB", 0.0)
-
-    seen: list[torch.Tensor] = []
-
-    class _RecordingModel(torch.nn.Module):
-        def __init__(self) -> None:
-            super().__init__()
-            self.scale = torch.nn.Parameter(torch.tensor(1.0))
-
-        def forward(self, batch: torch.Tensor) -> torch.Tensor:
-            seen.append(batch.clone())
-            return batch * self.scale
-
-    image = torch.linspace(0.0, 1.0, 8 * 8).reshape(8, 8)
-    segmenter = FleXraySegmenter(
-        _RecordingModel(),
-        label_names=("bone",),
-        preprocessing=ImagePreprocessing(image_size=(8, 8), mean=0.5, std=0.25),
-    )
-
-    segmenter.predict(image, tta_samples=3, seed=0)
-
-    assert len(seen) == 3
-    assert torch.allclose(seen[1], seen[0], atol=1e-6)
-    assert torch.allclose(seen[2], seen[0], atol=1e-6)
+    torch.testing.assert_close(result.probabilities, expected)
