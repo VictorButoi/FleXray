@@ -4,7 +4,7 @@ import pytest
 import torch
 
 import fxr.inference.tta as tta
-from fxr.inference import InferenceRunner, predict_with_tta
+from fxr.inference import FleXraySegmenter, ImagePreprocessing, InferenceRunner, predict_with_tta
 from fxr.inference.cli import _build_parser
 
 
@@ -277,3 +277,63 @@ def test_cli_parser_accepts_tta_samples() -> None:
     base_args = ["--input", "image.png", "--output-dir", "out"]
     assert parser.parse_args(base_args).tta_samples == 1
     assert parser.parse_args([*base_args, "--tta-samples", "8"]).tta_samples == 8
+
+
+@pytest.mark.parametrize(
+    "preprocessing",
+    [
+        ImagePreprocessing(image_size=(8, 8), normalization_scheme="standardize"),
+        ImagePreprocessing(image_size=(8, 8), mean=0.5),
+        ImagePreprocessing(image_size=(8, 8), std=0.25),
+    ],
+    ids=["standardize", "scalar-mean", "scalar-std"],
+)
+def test_segmenter_rejects_tta_for_unsupported_normalization(
+    preprocessing: ImagePreprocessing,
+) -> None:
+    """Single-pass prediction still supports these normalization settings."""
+
+    image = torch.linspace(0.0, 1.0, 64).reshape(8, 8)
+    segmenter = FleXraySegmenter(
+        _IdentityModel(), label_names=("bone",), preprocessing=preprocessing
+    )
+
+    with pytest.raises(ValueError, match=r"tta_samples > 1.*standardize.*mean/std"):
+        segmenter.predict(image, tta_samples=2)
+
+    plain = segmenter.predict(image, tta_samples=1)
+    torch.testing.assert_close(plain.logits, segmenter.preprocess(image))
+
+
+@pytest.mark.parametrize("scale", ["zero_one", "none"])
+def test_segmenter_tta_augments_normalized_images(
+    monkeypatch: pytest.MonkeyPatch, scale: str
+) -> None:
+    """Contrast sees the percentile-normalized image for both pixel scaling modes."""
+
+    _disable_intensity_ops(monkeypatch)
+    monkeypatch.setattr(tta, "_FLIP_PROB", 0.0)
+    monkeypatch.setattr(tta, "_CONTRAST_PROB", 1.0)
+    monkeypatch.setattr(tta, "_CONTRAST_RANGE", (1.3, 1.3))
+
+    image = torch.linspace(0.2, 0.4, 64).reshape(8, 8)
+    if scale == "none":
+        image = image * 10000.0
+    segmenter = FleXraySegmenter(
+        _IdentityModel(),
+        label_names=("bone",),
+        preprocessing=ImagePreprocessing(
+            image_size=(8, 8),
+            scale=scale,
+            normalization_scheme="percentile_minmax",
+            percentiles=(0.0, 100.0),
+        ),
+    )
+
+    normalized = segmenter.preprocess(image)
+    contrasted = (normalized * 1.3).clamp(0.0, 1.0)
+    expected = (normalized.sigmoid() + contrasted.sigmoid()) / 2.0
+
+    result = segmenter.predict(image, tta_samples=2, seed=0)
+
+    torch.testing.assert_close(result.probabilities, expected)
