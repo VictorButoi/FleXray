@@ -19,7 +19,7 @@
 [Victor Ion Butoi](https://victorbutoi.github.io/),
 [Vivek Gopalakrishnan](https://vivekg.dev/),
 [John V. Guttag](https://people.csail.mit.edu/guttag/),
-[Adrian V. Dalca](https://www.mit.edu/~adalca/),
+[Adrian V. Dalca](https://adalca.github.io/),
 [Neel Dey](https://www.neeldey.com)
 
 FleXray (pip package `flexray`, imported as `fxr`) is a command-line tool and
